@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * UA_Sortable v1.0.5 — Pointer-Events-based drag-and-drop sorting for lists and grids.
+ * UA_Sortable v1.0.6 — Pointer-Events-based drag-and-drop sorting for lists and grids.
  * No dependencies — no jQuery, no CDN, no external frameworks.
  * Supports: simple sorting, cross-list groups, auto-direction, filter, delay.
  *
@@ -22,6 +22,7 @@ export class UA_Sortable {
     #options                 = {};
     #draggableElements       = [];
     #draggedElement          = null;
+    #dragVisualElement       = null;
     #placeholderElement      = null;
     #sourceContainerElement  = null;
     #currentContainerElement = null;
@@ -307,6 +308,7 @@ export class UA_Sortable {
             };
             document.addEventListener("pointermove", cancelDelay, { once: false });
         } else {
+            pointerEvent.preventDefault();
             this.#startDrag(pointerEvent, draggedElement);
         }
     }
@@ -322,8 +324,10 @@ export class UA_Sortable {
         this.#dragOffsetX = pointerEvent.clientX - boundingRect.left;
         this.#dragOffsetY = pointerEvent.clientY - boundingRect.top;
 
-        // Placeholder keeps layout space — visible drop indicator
-        this.#placeholderElement = document.createElement(draggedElement.tagName);
+        const isTableRow = draggedElement.tagName === "TR" && draggedElement.closest("table");
+        this.#placeholderElement = isTableRow
+            ? this.#createTablePlaceholder(draggedElement, boundingRect)
+            : document.createElement(draggedElement.tagName);
         this.#placeholderElement.classList.add("ua-sortable-placeholder");
         this.#placeholderElement.style.cssText = [
             `width:${boundingRect.width}px`,
@@ -333,19 +337,23 @@ export class UA_Sortable {
         ].join(";");
         draggedElement.parentNode.insertBefore(this.#placeholderElement, draggedElement);
 
-        try { draggedElement.setPointerCapture(pointerEvent.pointerId); } catch (_) {}
-
         this.#savedDragStyle = draggedElement.style.cssText;
-        draggedElement.style.cssText = [
-            "position:fixed",
-            `left:${boundingRect.left}px`,
-            `top:${boundingRect.top}px`,
-            `width:${boundingRect.width}px`,
-            "margin:0",
-            "z-index:9999",
-            "pointer-events:none",
-        ].join(";");
-        draggedElement.classList.add(this.#options.dragClass);
+        if (isTableRow) {
+            this.#dragVisualElement = this.#createTableGhost(draggedElement, boundingRect);
+            if (this.#dragVisualElement) {
+                draggedElement.remove();
+            } else {
+                try { draggedElement.setPointerCapture(pointerEvent.pointerId); } catch (_) {}
+                this.#positionFixedDragElement(draggedElement, boundingRect);
+                draggedElement.classList.add(this.#options.dragClass);
+                this.#dragVisualElement = draggedElement;
+            }
+        } else {
+            try { draggedElement.setPointerCapture(pointerEvent.pointerId); } catch (_) {}
+            this.#positionFixedDragElement(draggedElement, boundingRect);
+            draggedElement.classList.add(this.#options.dragClass);
+            this.#dragVisualElement = draggedElement;
+        }
 
         this.#containerElement.classList.add("ua-sortable-active");
         document.body.style.userSelect = "none";
@@ -357,11 +365,83 @@ export class UA_Sortable {
         this.#options.onDragStart?.(draggedElement);
     }
 
+    #positionFixedDragElement(element, rect) {
+        element.style.cssText = [
+            "position:fixed",
+            `left:${rect.left}px`,
+            `top:${rect.top}px`,
+            `width:${rect.width}px`,
+            "margin:0",
+            "z-index:9999",
+            "pointer-events:none",
+        ].join(";");
+    }
+
+    #createTablePlaceholder(draggedElement, rect) {
+        const placeholder = document.createElement("tr");
+        placeholder.setAttribute("aria-hidden", "true");
+        for (const cell of draggedElement.cells) {
+            const emptyCell = cell.cloneNode(false);
+            emptyCell.removeAttribute("id");
+            emptyCell.removeAttribute("data-field");
+            emptyCell.removeAttribute("data-sort-value");
+            const cellRect = cell.getBoundingClientRect();
+            emptyCell.style.width = `${cellRect.width}px`;
+            emptyCell.style.height = `${rect.height}px`;
+            emptyCell.style.padding = "0";
+            emptyCell.style.borderTop = "2px dashed rgba(0,0,0,.24)";
+            emptyCell.style.borderBottom = "2px dashed rgba(0,0,0,.24)";
+            emptyCell.style.background = "rgba(0,0,0,.04)";
+            emptyCell.replaceChildren();
+            placeholder.appendChild(emptyCell);
+        }
+        return placeholder;
+    }
+
+    #createTableGhost(draggedElement, rect) {
+        const sourceTable = draggedElement.closest("table");
+        if (!sourceTable) return null;
+
+        const ghostTable = sourceTable.cloneNode(false);
+        ghostTable.removeAttribute("id");
+        ghostTable.removeAttribute("data-pageable3-config");
+        ghostTable.removeAttribute("data-quickfilter");
+        ghostTable.removeAttribute("perpage");
+        ghostTable.classList.remove("pageable3", "selectable");
+        ghostTable.setAttribute("aria-hidden", "true");
+        ghostTable.style.cssText = [
+            "position:fixed",
+            `left:${rect.left}px`,
+            `top:${rect.top}px`,
+            `width:${rect.width}px`,
+            `height:${rect.height}px`,
+            "margin:0",
+            "z-index:9999",
+            "pointer-events:none",
+            "table-layout:fixed",
+            "border-collapse:collapse",
+        ].join(";");
+
+        const body = document.createElement("tbody");
+        const ghostRow = draggedElement.cloneNode(true);
+        ghostRow.classList.add(this.#options.dragClass);
+        ghostRow.removeAttribute(this.#options.dataIdAttr);
+        for (const element of [ghostRow, ...ghostRow.querySelectorAll("[id]")]) element.removeAttribute("id");
+        for (let index = 0; index < draggedElement.cells.length; index++) {
+            const cellRect = draggedElement.cells[index].getBoundingClientRect();
+            if (ghostRow.cells[index]) ghostRow.cells[index].style.width = `${cellRect.width}px`;
+        }
+        body.appendChild(ghostRow);
+        ghostTable.appendChild(body);
+        document.body.appendChild(ghostTable);
+        return ghostTable;
+    }
+
     #handlePointerMove(pointerEvent) {
         if (!this.#isDragging) return;
 
-        this.#draggedElement.style.left = `${pointerEvent.clientX - this.#dragOffsetX}px`;
-        this.#draggedElement.style.top  = `${pointerEvent.clientY - this.#dragOffsetY}px`;
+        this.#dragVisualElement.style.left = `${pointerEvent.clientX - this.#dragOffsetX}px`;
+        this.#dragVisualElement.style.top  = `${pointerEvent.clientY - this.#dragOffsetY}px`;
 
         const targetContainer = this.#findTargetContainer(pointerEvent.clientX, pointerEvent.clientY);
         if (targetContainer && targetContainer !== this.#currentContainerElement) {
@@ -477,6 +557,7 @@ export class UA_Sortable {
             this.#draggedElement.style.cssText = this.#savedDragStyle;
             this.#draggedElement.classList.remove(this.#options.dragClass);
         }
+        if (this.#dragVisualElement && this.#dragVisualElement !== this.#draggedElement) this.#dragVisualElement.remove();
 
         this.#containerElement.classList.remove("ua-sortable-active");
         if (this.#currentContainerElement && this.#currentContainerElement !== this.#containerElement) {
@@ -493,6 +574,7 @@ export class UA_Sortable {
         document.removeEventListener("pointercancel", this.#boundHandlePointerCancel);
 
         this.#placeholderElement      = null;
+        this.#dragVisualElement       = null;
         this.#draggedElement          = null;
         this.#sourceContainerElement  = null;
         this.#currentContainerElement = null;

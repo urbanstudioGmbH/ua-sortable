@@ -7,6 +7,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [1.0.6] — 2026-12-01
+
+### Fixed
+- **Table row dragging in Safari**: Render a fixed table-row ghost and a cell-based drop placeholder instead of positioning the original `<tr>` outside table layout.
+- **Pointer selection**: Prevent the browser's default selection/drag behavior when an immediate pointer drag starts.
+
 ## [1.0.5] — 2026-08-27
 
 ### Changed

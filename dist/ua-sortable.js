@@ -1,5 +1,5 @@
 /**
- * UA_Sortable v1.0.5 — IIFE build (browser global)
+ * UA_Sortable v1.0.6 — IIFE build (browser global)
  * Pointer-Events-based drag-and-drop sorting. No dependencies.
  *
  * @author  Marian Feiler <mf@urbanstudio.de>
@@ -39,6 +39,7 @@
         #options                 = {};
         #draggableElements       = [];
         #draggedElement          = null;
+        #dragVisualElement       = null;
         #placeholderElement      = null;
         #sourceContainerElement  = null;
         #currentContainerElement = null;
@@ -212,6 +213,7 @@
                 };
                 document.addEventListener("pointermove", cancel);
             } else {
+                e.preventDefault();
                 this.#startDrag(e, dragged);
             }
         }
@@ -223,14 +225,30 @@
             const r = dragged.getBoundingClientRect();
             this.#dragOffsetX = e.clientX - r.left;
             this.#dragOffsetY = e.clientY - r.top;
-            this.#placeholderElement = document.createElement(dragged.tagName);
+            const isTableRow = dragged.tagName === "TR" && dragged.closest("table");
+            this.#placeholderElement = isTableRow
+                ? this.#createTablePlaceholder(dragged, r)
+                : document.createElement(dragged.tagName);
             this.#placeholderElement.classList.add("ua-sortable-placeholder");
             this.#placeholderElement.style.cssText = `width:${r.width}px;height:${r.height}px;align-self:start;pointer-events:none;`;
             dragged.parentNode.insertBefore(this.#placeholderElement, dragged);
-            try { dragged.setPointerCapture(e.pointerId); } catch (_) {}
             this.#savedDragStyle = dragged.style.cssText;
-            dragged.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;margin:0;z-index:9999;pointer-events:none;`;
-            dragged.classList.add(this.#options.dragClass);
+            if (isTableRow) {
+                this.#dragVisualElement = this.#createTableGhost(dragged, r);
+                if (this.#dragVisualElement) {
+                    dragged.remove();
+                } else {
+                    try { dragged.setPointerCapture(e.pointerId); } catch (_) {}
+                    this.#positionFixedDragElement(dragged, r);
+                    dragged.classList.add(this.#options.dragClass);
+                    this.#dragVisualElement = dragged;
+                }
+            } else {
+                try { dragged.setPointerCapture(e.pointerId); } catch (_) {}
+                this.#positionFixedDragElement(dragged, r);
+                dragged.classList.add(this.#options.dragClass);
+                this.#dragVisualElement = dragged;
+            }
             this.#containerElement.classList.add("ua-sortable-active");
             document.body.style.userSelect = "none";
             document.addEventListener("pointermove",   this.#boundHandlePointerMove);
@@ -238,10 +256,58 @@
             document.addEventListener("pointercancel", this.#boundHandlePointerCancel);
             this.#options.onDragStart?.(dragged);
         }
+        #positionFixedDragElement(element, rect) {
+            element.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;margin:0;z-index:9999;pointer-events:none;`;
+        }
+        #createTablePlaceholder(dragged, rect) {
+            const placeholder = document.createElement("tr");
+            placeholder.setAttribute("aria-hidden", "true");
+            for (const cell of dragged.cells) {
+                const emptyCell = cell.cloneNode(false);
+                emptyCell.removeAttribute("id");
+                emptyCell.removeAttribute("data-field");
+                emptyCell.removeAttribute("data-sort-value");
+                const cellRect = cell.getBoundingClientRect();
+                emptyCell.style.width = `${cellRect.width}px`;
+                emptyCell.style.height = `${rect.height}px`;
+                emptyCell.style.padding = "0";
+                emptyCell.style.borderTop = "2px dashed rgba(0,0,0,.24)";
+                emptyCell.style.borderBottom = "2px dashed rgba(0,0,0,.24)";
+                emptyCell.style.background = "rgba(0,0,0,.04)";
+                emptyCell.replaceChildren();
+                placeholder.appendChild(emptyCell);
+            }
+            return placeholder;
+        }
+        #createTableGhost(dragged, rect) {
+            const sourceTable = dragged.closest("table");
+            if (!sourceTable) return null;
+            const ghostTable = sourceTable.cloneNode(false);
+            ghostTable.removeAttribute("id");
+            ghostTable.removeAttribute("data-pageable3-config");
+            ghostTable.removeAttribute("data-quickfilter");
+            ghostTable.removeAttribute("perpage");
+            ghostTable.classList.remove("pageable3", "selectable");
+            ghostTable.setAttribute("aria-hidden", "true");
+            ghostTable.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;margin:0;z-index:9999;pointer-events:none;table-layout:fixed;border-collapse:collapse;`;
+            const body = document.createElement("tbody");
+            const ghostRow = dragged.cloneNode(true);
+            ghostRow.classList.add(this.#options.dragClass);
+            ghostRow.removeAttribute(this.#options.dataIdAttr);
+            for (const element of [ghostRow, ...ghostRow.querySelectorAll("[id]")]) element.removeAttribute("id");
+            for (let index = 0; index < dragged.cells.length; index++) {
+                const cellRect = dragged.cells[index].getBoundingClientRect();
+                if (ghostRow.cells[index]) ghostRow.cells[index].style.width = `${cellRect.width}px`;
+            }
+            body.appendChild(ghostRow);
+            ghostTable.appendChild(body);
+            document.body.appendChild(ghostTable);
+            return ghostTable;
+        }
         #handlePointerMove(e) {
             if (!this.#isDragging) return;
-            this.#draggedElement.style.left = `${e.clientX - this.#dragOffsetX}px`;
-            this.#draggedElement.style.top  = `${e.clientY - this.#dragOffsetY}px`;
+            this.#dragVisualElement.style.left = `${e.clientX - this.#dragOffsetX}px`;
+            this.#dragVisualElement.style.top  = `${e.clientY - this.#dragOffsetY}px`;
             const tc = this.#findTargetContainer(e.clientX, e.clientY);
             if (tc && tc !== this.#currentContainerElement) {
                 this.#currentContainerElement.classList.remove("ua-sortable-active");
@@ -305,6 +371,7 @@
                 this.#draggedElement.style.cssText = this.#savedDragStyle;
                 this.#draggedElement.classList.remove(this.#options.dragClass);
             }
+            if (this.#dragVisualElement && this.#dragVisualElement !== this.#draggedElement) this.#dragVisualElement.remove();
             this.#containerElement.classList.remove("ua-sortable-active");
             if (this.#currentContainerElement && this.#currentContainerElement !== this.#containerElement) {
                 this.#currentContainerElement.classList.remove("ua-sortable-active");
@@ -317,7 +384,7 @@
             document.removeEventListener("pointermove",   this.#boundHandlePointerMove);
             document.removeEventListener("pointerup",     this.#boundHandlePointerUp);
             document.removeEventListener("pointercancel", this.#boundHandlePointerCancel);
-            this.#placeholderElement = this.#draggedElement =
+            this.#placeholderElement = this.#dragVisualElement = this.#draggedElement =
             this.#sourceContainerElement = this.#currentContainerElement = this.#delayTimer = null;
             this.#isDragging = false;
         }
